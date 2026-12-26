@@ -1,0 +1,8 @@
+[build]
+target = "x86_64-apple-darwin"
+
+[env]
+MACOSX_DEPLOYMENT_TARGET = "12.0"
+
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "target-cpu=haswell"]

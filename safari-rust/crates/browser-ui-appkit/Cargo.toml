@@ -1,0 +1,23 @@
+[package]
+name = "browser-ui-appkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+block2.workspace = true
+browser-agent = { path = "../browser-agent" }
+browser-core = { path = "../browser-core" }
+browser-privacy = { path = "../browser-privacy" }
+browser-storage = { path = "../browser-storage" }
+browser-webkit = { path = "../browser-webkit" }
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-core-foundation.workspace = true
+objc2-foundation.workspace = true
+objc2-quartz-core.workspace = true
+objc2-web-kit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "browser-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "safari-rust"
+path = "src/main.rs"
+
+[dependencies]
+browser-agent = { path = "../browser-agent" }
+browser-core = { path = "../browser-core" }
+browser-storage = { path = "../browser-storage" }
+browser-ui-appkit = { path = "../browser-ui-appkit" }
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

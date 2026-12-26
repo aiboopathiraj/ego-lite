@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/ego-native",
+  "crates/ego-boost",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1.0"
+clap = "4.6"
+dirs = "7.0"
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSPasteboardItem"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDate", "NSDistributedLock", "NSObject", "NSString"] }
+parking_lot = "0.12"
+regex = "1.13"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
