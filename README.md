@@ -47,8 +47,25 @@ Custom workspace built on top of [`citrolabs/ego-lite`](https://github.com/citro
 - **Keep `/Applications/ego lite.app` installed** — it is the browser application itself (`ego Framework`, Sparkle updater, and your `Profile 1` data).
 - **No reinstall needed** — `/Applications/ego lite.app` is left unmodified with its existing bundle intact.
 - **Launch via `/Applications/ego lite (Cool).app`** (or `ego-boost launch --restore`):
-  - It is a lightweight wrapper app that cleans disposable model/metric caches, enforces persistent AC + battery power settings in `Local State` and `Profile 1/Preferences`, and starts `/Applications/ego lite.app` with the tuned OpenGL/ANGLE, V8 heap, wakeup-alignment, and Chromium 147 feature-disable flags.
-  - Because `ego lite (Cool).app` passes `--keep-if-tuned --restore`, clicking it while `ego lite` is already running cooled simply brings your open browser window to focus without restarting your tabs; if an un-tuned `ego lite` instance is running, it upgrades and restores your session cleanly.
+  - It is a lightweight wrapper app that cleans disposable model/metric caches, enforces persistent AC + battery power settings in `Local State` and `Profile 1/Preferences`, and starts `/Applications/ego lite.app` with the tuned OpenGL/ANGLE, hybrid foreground (2 raster threads, 1 GB V8 heap, normal site animations + smooth scrolling), wakeup-alignment, and AI/telemetry/privacy-sandbox feature-disable flags.
+  - Because `ego lite (Cool).app` passes `--keep-if-tuned --restore`, clicking it while a current tuned `ego lite` instance is already running simply brings your open browser window to focus without restarting your tabs; if an un-tuned or older strict-profile instance is running, it upgrades and restores your session cleanly.
+
+### Hybrid Profile: Brave-Like Foreground Feel Without the Fan Noise
+
+A controlled A/B benchmark (2026-12-26, `ego lite 0.4.5.9` / Chromium 150, isolated temp profiles, same local benchmark page: JS sort + DOM workload, 6 s canvas/transform/paint animation loop, 8 s settled idle window, 2 runs per profile) showed:
+
+| Profile | JS workload | Foreground rAF (p95 frame) | Active CPU, animation stress (GPU / Renderer) | Idle CPU | Idle wakeups (2 s top sample) | RSS |
+|---|---|---|---|---|---|---|
+| Stock Chromium (Brave-like baseline) | `300–351 ms` | `60.2–60.3 fps` (`17.6 ms`) | `61.2–63.6%` (`24.0%` / `24.4%`) | `4.1–4.5%` | `1445–1496` | `472–476 MB` |
+| Old strict Cool (`1` raster, `15 Hz`, `512 MB`, forced reduced motion, smooth scroll off) | `298–339 ms` | `60.2 fps` (`17.4–17.6 ms`) | `56.1–59.2%` (`21.0%` / `23.8%`) | `3.5–4.6%` | `886–892` | `471–472 MB` |
+| **Hybrid final** (`2` raster, `15 Hz`, `1024 MB`, animations + smooth scroll on) | `321 ms` | `60.2 fps` (`17.5 ms`) | `59.6–67.0%` (`25.7%` / `26.6%`) | `3.5–3.6%` | `1083–1146` | `473–475 MB` |
+
+Takeaways:
+
+- Foreground `requestAnimationFrame` is **60 fps in every profile**; `--render-throttled-frame-interval-hz=15` only affects throttled background frames and does not cap the active tab.
+- The old strict profile felt un-Brave mainly because `--force-prefers-reduced-motion` makes sites drop transitions/animations and `--disable-smooth-scrolling` makes wheel scrolling jumpy — not because of raw engine speed. Its `512 MB` V8 heap and single raster thread also limit heavy single-tab apps.
+- The Hybrid profile matches stock foreground smoothness and keeps the tuned idle savings (idle CPU `~3.5%`, wakeups `~1.1k` vs `~1.47k` stock). Its active heavy-animation CPU tracks stock within run noise, about 4–5 percentage points above old strict mode, because website animations are no longer suppressed.
+- Old strict mode remains available on demand: `ego-boost launch --force-reduced-motion --restore` (also restores `--force-prefers-reduced-motion`).
 
 ### Quick Usage
 

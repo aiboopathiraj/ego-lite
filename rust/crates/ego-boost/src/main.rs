@@ -34,7 +34,7 @@ const DISPOSABLE_TARGETS: &[(&str, &str)] = &[
 
 const ENABLED_FEATURES: &str =
     "BatterySaverModeAlignWakeUps,QuickIntensiveWakeUpThrottlingAfterLoading,WasmTtsEngineAutoInstallDisabled";
-const DISABLED_FEATURES: &str = "OptimizationGuideOnDeviceModel,OptimizationGuideModelDownloading,OptimizationGuideModelExecution,OptimizationHintsFetching,OptimizationTargetPrediction,OnDeviceModelFetchPerformanceClassEveryStartup,MediaRouter,DialMediaRouteProvider,CastMediaRouteProvider,ScreenAIMainContentExtractionEnabled,ScreenAIOCREnabled,AXTreeFixing,MainNodeAnnotations,PdfSearchifySave,OmniboxOnDeviceHeadProviderNonIncognito,OmniboxOnDeviceHeadProviderIncognito,OmniboxOnDeviceTailModel";
+const DISABLED_FEATURES: &str = "OptimizationGuideOnDeviceModel,OptimizationGuideModelDownloading,OptimizationGuideModelExecution,OptimizationHintsFetching,OptimizationTargetPrediction,OnDeviceModelFetchPerformanceClassEveryStartup,MediaRouter,DialMediaRouteProvider,CastMediaRouteProvider,ScreenAIMainContentExtractionEnabled,ScreenAIOCREnabled,AXTreeFixing,MainNodeAnnotations,PdfSearchifySave,OmniboxOnDeviceHeadProviderNonIncognito,OmniboxOnDeviceHeadProviderIncognito,OmniboxOnDeviceTailModel,Fledge,BiddingAndAuctionServices,AttributionReporting";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -111,26 +111,26 @@ fn cli() -> Command {
                 .arg(
                     Arg::new("js-heap-mb")
                         .long("js-heap-mb")
-                        .default_value("512")
+                        .default_value("1024")
                         .help("V8 max-old-space-size per renderer in MB"),
                 )
                 .arg(
                     Arg::new("raster-threads")
                         .long("raster-threads")
-                        .default_value("1")
+                        .default_value("2")
                         .help("Number of compositor raster threads per renderer"),
                 )
                 .arg(
                     Arg::new("throttled-hz")
                         .long("throttled-hz")
                         .default_value("15")
-                        .help("Frame rate cap (Hz) when renderers are throttled"),
+                        .help("Frame rate cap (Hz) when renderers are throttled (does not cap foreground 60 fps)"),
                 )
                 .arg(
-                    Arg::new("allow-animations")
-                        .long("allow-animations")
+                    Arg::new("force-reduced-motion")
+                        .long("force-reduced-motion")
                         .action(ArgAction::SetTrue)
-                        .help("Do not force prefers-reduced-motion: reduce (uses more idle GPU/CPU)"),
+                        .help("Force prefers-reduced-motion: reduce (strict old Cool mode; sites drop animations and feel less like Brave)"),
                 )
                 .arg(
                     Arg::new("restore")
@@ -169,7 +169,7 @@ fn main() -> anyhow::Result<()> {
                 js_heap_mb: sub.get_one::<String>("js-heap-mb").unwrap().clone(),
                 raster_threads: sub.get_one::<String>("raster-threads").unwrap().clone(),
                 throttled_hz: sub.get_one::<String>("throttled-hz").unwrap().clone(),
-                reduced_motion: !sub.get_flag("allow-animations"),
+                reduced_motion: sub.get_flag("force-reduced-motion"),
                 restore_last_session: sub.get_flag("restore"),
                 keep_if_tuned: sub.get_flag("keep-if-tuned"),
             };
@@ -445,7 +445,10 @@ fn build_launch_args(cfg: &LaunchConfig) -> Vec<String> {
         }
         _ => {
             // Keep GPU rasterization and zero-copy active on Intel Iris Pro (gl/ANGLE),
-            // while disabling slow MSAA and extra raster threads that heat Haswell CPUs.
+            // while disabling slow MSAA and Graphite GPU workarounds that heat Haswell CPUs.
+            // Smooth scrolling and normal site animations stay ON: measured foreground rAF
+            // is 60 fps across profiles, and forcing reduced motion is what made the old
+            // strict profile feel unlike Brave.
             flags.push("--use-gl=angle".into());
             flags.push("--use-angle=gl".into());
             flags.push("--gpu-rasterization-msaa-sample-count=0".into());
@@ -458,7 +461,6 @@ fn build_launch_args(cfg: &LaunchConfig) -> Vec<String> {
         "--render-throttled-frame-interval-hz={}",
         cfg.throttled_hz
     ));
-    flags.push("--disable-smooth-scrolling".into());
     flags.push("--disable-stack-profiler".into());
     flags.push("--process-per-site".into());
     if cfg.reduced_motion {
@@ -502,6 +504,10 @@ fn stop_ego_gracefully() -> bool {
         .status();
     std::thread::sleep(std::time::Duration::from_millis(400));
     true
+}
+
+fn has_current_tuned_flags(args: &str) -> bool {
+    args.contains("--render-throttled-frame-interval-hz=") && args.contains("--num-raster-threads=2")
 }
 
 fn has_active_tuned_browser(procs: &[ProcessStat]) -> bool {
@@ -610,10 +616,10 @@ fn cmd_install_launcher() -> anyhow::Result<()> {
 
     let default_cfg = LaunchConfig {
         gpu: "gl".into(),
-        js_heap_mb: "512".into(),
-        raster_threads: "1".into(),
+        js_heap_mb: "1024".into(),
+        raster_threads: "2".into(),
         throttled_hz: "15".into(),
-        reduced_motion: true,
+        reduced_motion: false,
         restore_last_session: true,
         keep_if_tuned: true,
     };
@@ -835,7 +841,7 @@ fn inspect_ego_processes() -> Vec<ProcessStat> {
             rss_mb: ((rss_kb as f64) / 1024.0 * 10.0).round() / 10.0,
             cpu_time: time_s.to_string(),
             role: role.to_string(),
-            has_tuned_flags: args.contains("--render-throttled-frame-interval-hz="),
+            has_tuned_flags: has_current_tuned_flags(&args),
         });
     }
     stats
@@ -846,40 +852,71 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_gl_launch_keeps_gpu_raster_and_throttles_cpu() {
+    fn default_gl_launch_is_hybrid_brave_like_with_low_fan_flags() {
         let cfg = LaunchConfig {
             gpu: "gl".into(),
-            js_heap_mb: "512".into(),
-            raster_threads: "1".into(),
+            js_heap_mb: "1024".into(),
+            raster_threads: "2".into(),
+            throttled_hz: "15".into(),
+            reduced_motion: false,
+            restore_last_session: false,
+            keep_if_tuned: false,
+        };
+        let args = build_launch_args(&cfg);
+        assert!(args.contains(&"--use-angle=gl".to_string()));
+        assert!(args.contains(&"--num-raster-threads=2".to_string()));
+        assert!(args.contains(&"--gpu-rasterization-msaa-sample-count=0".to_string()));
+        assert!(args.contains(&"--render-throttled-frame-interval-hz=15".to_string()));
+        assert!(args.contains(&"--disable-stack-profiler".to_string()));
+        assert!(args.contains(&"--js-flags=--max-old-space-size=1024".to_string()));
+        assert!(!args.contains(&"--force-prefers-reduced-motion".to_string()));
+        assert!(!args.contains(&"--disable-smooth-scrolling".to_string()));
+        assert!(args
+            .iter()
+            .any(|a| a.starts_with("--enable-features=") && a.contains("WasmTtsEngineAutoInstallDisabled")));
+        assert!(args.iter().any(|a| {
+            a.starts_with("--disable-features=")
+                && a.contains("ScreenAIMainContentExtractionEnabled")
+                && a.contains("AttributionReporting")
+                && a.contains("Fledge")
+        }));
+        assert!(!args.contains(&"--disable-gpu-rasterization".to_string()));
+        assert!(!args.contains(&"--disable-zero-copy".to_string()));
+    }
+
+    #[test]
+    fn strict_reduced_motion_mode_remains_available_as_opt_in() {
+        let cfg = LaunchConfig {
+            gpu: "gl".into(),
+            js_heap_mb: "1024".into(),
+            raster_threads: "2".into(),
             throttled_hz: "15".into(),
             reduced_motion: true,
             restore_last_session: false,
             keep_if_tuned: false,
         };
         let args = build_launch_args(&cfg);
-        assert!(args.contains(&"--use-angle=gl".to_string()));
-        assert!(args.contains(&"--num-raster-threads=1".to_string()));
-        assert!(args.contains(&"--gpu-rasterization-msaa-sample-count=0".to_string()));
-        assert!(args.contains(&"--render-throttled-frame-interval-hz=15".to_string()));
         assert!(args.contains(&"--force-prefers-reduced-motion".to_string()));
-        assert!(args.contains(&"--disable-stack-profiler".to_string()));
-        assert!(args.contains(&"--js-flags=--max-old-space-size=512".to_string()));
-        assert!(args
-            .iter()
-            .any(|a| a.starts_with("--enable-features=") && a.contains("WasmTtsEngineAutoInstallDisabled")));
-        assert!(args
-            .iter()
-            .any(|a| a.starts_with("--disable-features=") && a.contains("ScreenAIMainContentExtractionEnabled")));
-        assert!(!args.contains(&"--disable-gpu-rasterization".to_string()));
-        assert!(!args.contains(&"--disable-zero-copy".to_string()));
+    }
+
+    #[test]
+    fn current_tuned_flags_require_hybrid_raster_threads() {
+        assert!(has_current_tuned_flags(
+            "--render-throttled-frame-interval-hz=15 --num-raster-threads=2"
+        ));
+        assert!(!has_current_tuned_flags(
+            "--render-throttled-frame-interval-hz=15 --num-raster-threads=1"
+        ));
+        assert!(!has_current_tuned_flags("--num-raster-threads=2"));
+        assert!(!has_current_tuned_flags(""));
     }
 
     #[test]
     fn off_gpu_mode_disables_gpu() {
         let cfg = LaunchConfig {
             gpu: "off".into(),
-            js_heap_mb: "512".into(),
-            raster_threads: "1".into(),
+            js_heap_mb: "1024".into(),
+            raster_threads: "2".into(),
             throttled_hz: "15".into(),
             reduced_motion: false,
             restore_last_session: true,
